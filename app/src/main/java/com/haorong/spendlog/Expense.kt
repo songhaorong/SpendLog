@@ -8,6 +8,8 @@ data class Expense(
     var category: String,
     var date: String,
     var note: String,
+    var lat: Double?,
+    var lng: Double?,
 )
 
 fun euro(n: Double): String {
@@ -24,6 +26,11 @@ fun showDate(iso: String): String {
     val day = p[2].toInt()
     val month = months[p[1].toInt() - 1]
     return day.toString() + " " + month + " " + p[0]
+}
+
+fun showPlace(lat: Double?, lng: Double?): String {
+    if (lat == null || lng == null) return "not saved"
+    return String.format(java.util.Locale.US, "%.5f, %.5f", lat, lng)
 }
 
 fun categoryName(value: String): String {

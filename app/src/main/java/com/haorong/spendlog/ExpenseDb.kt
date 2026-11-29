@@ -1,10 +1,12 @@
 // Haorong Song  3184339
 // sqlite, one table
+// latitude and longitude added for milestone 2
 
 package com.haorong.spendlog
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
@@ -15,18 +17,12 @@ class ExpenseDb(context: Context) {
     fun getAll(): ArrayList<Expense> {
         val list = ArrayList<Expense>()
         val db = helper.readableDatabase
-        val c = db.rawQuery("SELECT id, name, amount, category, date, note FROM expenses ORDER BY date DESC, id DESC", null)
+        val c = db.rawQuery(
+            "SELECT id, name, amount, category, date, note, latitude, longitude FROM expenses ORDER BY date DESC, id DESC",
+            null,
+        )
         while (c.moveToNext()) {
-            val note = c.getString(5)
-            val row = Expense(
-                c.getLong(0),
-                c.getString(1),
-                c.getDouble(2),
-                c.getString(3),
-                c.getString(4),
-                if (note == null) "" else note,
-            )
-            list.add(row)
+            list.add(readRow(c))
         }
         c.close()
         return list
@@ -35,27 +31,27 @@ class ExpenseDb(context: Context) {
     fun getOne(id: Long): Expense? {
         val db = helper.readableDatabase
         val c = db.rawQuery(
-            "SELECT id, name, amount, category, date, note FROM expenses WHERE id = " + id,
+            "SELECT id, name, amount, category, date, note, latitude, longitude FROM expenses WHERE id = " + id,
             null,
         )
         if (!c.moveToFirst()) {
             c.close()
             return null
         }
-        val note = c.getString(5)
-        val row = Expense(
-            c.getLong(0),
-            c.getString(1),
-            c.getDouble(2),
-            c.getString(3),
-            c.getString(4),
-            if (note == null) "" else note,
-        )
+        val row = readRow(c)
         c.close()
         return row
     }
 
-    fun insert(name: String, amount: Double, category: String, date: String, note: String) {
+    fun insert(
+        name: String,
+        amount: Double,
+        category: String,
+        date: String,
+        note: String,
+        lat: Double,
+        lng: Double,
+    ) {
         val db = helper.writableDatabase
         val cv = ContentValues()
         cv.put("name", name)
@@ -63,10 +59,21 @@ class ExpenseDb(context: Context) {
         cv.put("category", category)
         cv.put("date", date)
         cv.put("note", note)
+        cv.put("latitude", lat)
+        cv.put("longitude", lng)
         db.insert("expenses", null, cv)
     }
 
-    fun update(id: Long, name: String, amount: Double, category: String, date: String, note: String) {
+    fun update(
+        id: Long,
+        name: String,
+        amount: Double,
+        category: String,
+        date: String,
+        note: String,
+        lat: Double,
+        lng: Double,
+    ) {
         val db = helper.writableDatabase
         val cv = ContentValues()
         cv.put("name", name)
@@ -74,7 +81,9 @@ class ExpenseDb(context: Context) {
         cv.put("category", category)
         cv.put("date", date)
         cv.put("note", note)
-        db.update("expenses", cv, "id = ?", arrayOf(id.toString()))
+        cv.put("latitude", lat)
+        cv.put("longitude", lng)
+        db.update("expenses", cv, "id = " + id, null)
     }
 
     fun delete(id: Long) {
@@ -82,7 +91,25 @@ class ExpenseDb(context: Context) {
         db.delete("expenses", "id = " + id, null)
     }
 
-    private class Helper(context: Context) : SQLiteOpenHelper(context, "spendlog.db", null, 1) {
+    private fun readRow(c: Cursor): Expense {
+        val note = c.getString(5)
+        var lat: Double? = null
+        var lng: Double? = null
+        if (!c.isNull(6)) lat = c.getDouble(6)
+        if (!c.isNull(7)) lng = c.getDouble(7)
+        return Expense(
+            c.getLong(0),
+            c.getString(1),
+            c.getDouble(2),
+            c.getString(3),
+            c.getString(4),
+            if (note == null) "" else note,
+            lat,
+            lng,
+        )
+    }
+
+    private class Helper(context: Context) : SQLiteOpenHelper(context, "spendlog.db", null, 2) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL(
                 "CREATE TABLE expenses (" +
@@ -91,13 +118,17 @@ class ExpenseDb(context: Context) {
                     "amount REAL, " +
                     "category TEXT, " +
                     "date TEXT, " +
-                    "note TEXT)",
+                    "note TEXT, " +
+                    "latitude REAL, " +
+                    "longitude REAL)",
             )
         }
 
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-            db.execSQL("DROP TABLE IF EXISTS expenses")
-            onCreate(db)
+            if (oldVersion < 2) {
+                db.execSQL("ALTER TABLE expenses ADD COLUMN latitude REAL")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN longitude REAL")
+            }
         }
     }
 }

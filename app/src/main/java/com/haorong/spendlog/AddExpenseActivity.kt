@@ -4,8 +4,18 @@
 
 package com.haorong.spendlog
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
@@ -45,6 +55,15 @@ class AddExpenseActivity : ComponentActivity() {
     private var date by mutableStateOf(LocalDate.now())
     private var note by mutableStateOf("")
     private var showPicker by mutableStateOf(false)
+    private var waiting = false
+
+    private val askLocation = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) {
+            readThenSave()
+        } else {
+            Toast.makeText(this, "Location is needed", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -108,12 +127,103 @@ class AddExpenseActivity : ComponentActivity() {
             return
         }
 
+        if (editingId >= 0) {
+            val old = db.getOne(editingId)
+            val oldLat = old?.lat
+            val oldLng = old?.lng
+            if (oldLat != null && oldLng != null) {
+                write(oldLat, oldLng)
+                return
+            }
+        }
+        if (!hasLocationPermission()) {
+            askLocation.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+            return
+        }
+        readThenSave()
+    }
+
+    private fun hasLocationPermission(): Boolean {
+        val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+        val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (fine == PackageManager.PERMISSION_GRANTED) return true
+        if (coarse == PackageManager.PERMISSION_GRANTED) return true
+        return false
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun readThenSave() {
+        val lm = getSystemService(LOCATION_SERVICE) as LocationManager
+        val last = newestFix(lm)
+        if (last != null) {
+            write(last.latitude, last.longitude)
+            return
+        }
+        val gpsOn = lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+        val netOn = lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        if (!gpsOn && !netOn) {
+            Toast.makeText(this, "Turn location on", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (waiting) return
+        waiting = true
+        Toast.makeText(this, "Reading location...", Toast.LENGTH_SHORT).show()
+        val listener = object : LocationListener {
+            override fun onLocationChanged(loc: Location) {
+                if (!waiting) return
+                waiting = false
+                lm.removeUpdates(this)
+                write(loc.latitude, loc.longitude)
+            }
+        }
+        try {
+            if (gpsOn) lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0L, 0f, listener)
+            if (netOn) lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 0L, 0f, listener)
+        } catch (e: SecurityException) {
+            waiting = false
+            Toast.makeText(this, "Location is needed", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (!waiting) return@postDelayed
+            lm.removeUpdates(listener)
+            waiting = false
+            val again = newestFix(lm)
+            if (again != null) {
+                write(again.latitude, again.longitude)
+            } else {
+                Toast.makeText(this, "No location yet", Toast.LENGTH_SHORT).show()
+            }
+        }, 8000)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun newestFix(lm: LocationManager): Location? {
+        val names = arrayOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        var best: Location? = null
+        for (i in names.indices) {
+            var loc: Location? = null
+            try {
+                loc = lm.getLastKnownLocation(names[i])
+            } catch (e: SecurityException) {
+                loc = null
+            }
+            if (loc == null) continue
+            if (best == null || loc.time > best.time) best = loc
+        }
+        return best
+    }
+
+    private fun write(lat: Double, lng: Double) {
+        val cleanName = name.trim()
+        val amount = amountText.toDoubleOrNull()
+        if (amount == null) return
         val day = date.toString()
         val text = note.trim()
         if (editingId < 0) {
-            db.insert(cleanName, amount, category, day, text)
+            db.insert(cleanName, amount, category, day, text, lat, lng)
         } else {
-            db.update(editingId, cleanName, amount, category, day, text)
+            db.update(editingId, cleanName, amount, category, day, text, lat, lng)
         }
         finish()
     }
@@ -218,6 +328,10 @@ private fun FormPage(
                 .fillMaxWidth()
                 .padding(top = 4.dp),
             minLines = 3,
+        )
+        Text(
+            text = "Place is read from the phone when you save.",
+            modifier = Modifier.padding(top = 8.dp),
         )
         Button(
             onClick = onSave,

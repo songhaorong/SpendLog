@@ -93,7 +93,14 @@ class ExpenseDetailActivity : ComponentActivity() {
 
     private fun openMaps(item: Expense) {
         // implicit, don't set a package
-        val uri = Uri.parse("geo:0,0?q=" + Uri.encode(item.name))
+        val lat = item.lat
+        val lng = item.lng
+        if (lat == null || lng == null) {
+            Toast.makeText(this, "no location", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val place = lat.toString() + "," + lng.toString()
+        val uri = Uri.parse("geo:" + place + "?q=" + place)
         val intent = Intent(Intent.ACTION_VIEW, uri)
         try {
             startActivity(intent)
@@ -126,6 +133,8 @@ private fun DetailPage(
             Text(text = categoryName(item.category), fontSize = 18.sp, modifier = Modifier.padding(bottom = 8.dp))
             Text(text = "Date", fontSize = 13.sp)
             Text(text = showDate(item.date), fontSize = 18.sp, modifier = Modifier.padding(bottom = 8.dp))
+            Text(text = "Place", fontSize = 13.sp)
+            Text(text = showPlace(item.lat, item.lng), fontSize = 18.sp, modifier = Modifier.padding(bottom = 8.dp))
             Text(text = "Note", fontSize = 13.sp)
             if (item.note == "") {
                 Text(text = "none", fontSize = 18.sp)
