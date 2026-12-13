@@ -1,2 +1,2 @@
-# Line numbers stay in the stack trace so a crash in the demo is readable.
+# keep the line numbers, so a crash in the demo still tells me which line
 -keepattributes SourceFile,LineNumberTable

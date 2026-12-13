@@ -1,7 +1,7 @@
 // Haorong Song  3184339
-// home: month total + list
-// explicit intent -> add page, and -> detail page
-// the list is drawn with LazyColumn, and the read is off the main thread
+// home: what I've spent this month, and the list
+// I name the next page. add page, or one expense
+// LazyColumn, so I only draw the rows I can see. the read is off the main thread
 
 package com.haorong.spendlog
 

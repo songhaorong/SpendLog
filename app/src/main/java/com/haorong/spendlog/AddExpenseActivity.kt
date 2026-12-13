@@ -1,7 +1,7 @@
 // Haorong Song  3184339
-// add and edit use this same page
-// if expense_id is missing, it's a new one
-// location is read once, on Save, and the listener comes off when the page pauses
+// new expense and edit use this same page
+// no expense_id means it's a new one
+// I only read the location when I press Save. if I leave, I take the listener off
 
 package com.haorong.spendlog
 
@@ -172,7 +172,7 @@ class AddExpenseActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        // page closed, or the phone rotated. don't leave the listener running
+        // I left, or I turned the phone. don't leave the listener running
         stopListening()
         super.onPause()
     }
@@ -190,7 +190,7 @@ class AddExpenseActivity : ComponentActivity() {
             try {
                 lm.removeUpdates(current)
             } catch (e: Exception) {
-                // already removed
+                // already taken off, that's fine
             }
         }
         val pending = giveUp
@@ -452,7 +452,7 @@ private fun FormPage(
     }
 }
 
-// filled when this is the one I'm saving, outline when it isn't
+// green when this is the one I'm saving. outline when it isn't
 @Composable
 private fun CatButton(
     label: String,

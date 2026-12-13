@@ -23,7 +23,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // so the release apk can be installed here and checked
+            // debug key, so I can install this release build and check it still opens
             signingConfig = signingConfigs.getByName("debug")
         }
     }

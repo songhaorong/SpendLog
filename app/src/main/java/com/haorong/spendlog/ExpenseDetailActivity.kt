@@ -1,7 +1,7 @@
 // Haorong Song  3184339
 // one expense
-// edit is explicit, open in maps is implicit
-// the page scrolls, so a long note doesn't sit on top of the buttons
+// edit names the page. maps doesn't
+// the page scrolls, so a long note doesn't cover the buttons
 
 package com.haorong.spendlog
 

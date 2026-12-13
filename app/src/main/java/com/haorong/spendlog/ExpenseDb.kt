@@ -1,7 +1,7 @@
 // Haorong Song  3184339
 // sqlite, one table
-// one helper for the whole process
-// the id is a ? argument, not glued onto the sql
+// one helper for the whole app. I got tired of opening a new one on every page
+// the id goes in as a ?, so it isn't stuck on the end of the sql
 
 package com.haorong.spendlog
 
