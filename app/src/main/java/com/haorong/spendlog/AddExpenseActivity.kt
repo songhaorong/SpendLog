@@ -1,6 +1,7 @@
 // Haorong Song  3184339
 // add and edit use this same page
 // if expense_id is missing, it's a new one
+// location is read once, on Save, and the listener comes off when the page pauses
 
 package com.haorong.spendlog
 
@@ -14,21 +15,27 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,11 +45,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class AddExpenseActivity : ComponentActivity() {
 
@@ -55,52 +68,84 @@ class AddExpenseActivity : ComponentActivity() {
     private var date by mutableStateOf(LocalDate.now())
     private var note by mutableStateOf("")
     private var showPicker by mutableStateOf(false)
+    private var formReady by mutableStateOf(false)
     private var waiting = false
+    private var saved = false
+
+    private var locationManager: LocationManager? = null
+    private var listener: LocationListener? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var giveUp: Runnable? = null
 
     private val askLocation = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) {
             readThenSave()
         } else {
-            Toast.makeText(this, "Location is needed", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Location was refused, so this row was not saved.", Toast.LENGTH_LONG).show()
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        db = ExpenseDb(this)
+        enableEdgeToEdge()
+        db = ExpenseDb.open(this)
 
         editingId = intent.getLongExtra("expense_id", -1)
-        if (editingId >= 0) {
-            val old = db.getOne(editingId)
-            if (old == null) {
-                finish()
-                return
+        val state = savedInstanceState
+        if (state != null && state.getBoolean("ready")) {
+            name = state.getString("name") ?: ""
+            amountText = state.getString("amount") ?: ""
+            category = state.getString("category") ?: "food"
+            val savedDay = state.getString("date")
+            if (savedDay != null) date = LocalDate.parse(savedDay)
+            note = state.getString("note") ?: ""
+            showPicker = state.getBoolean("picker")
+            formReady = true
+        } else if (editingId >= 0) {
+            lifecycleScope.launch {
+                val old = withContext(Dispatchers.IO) { db.getOne(editingId) }
+                if (old == null) {
+                    finish()
+                    return@launch
+                }
+                if (isDestroyed) return@launch
+                name = old.name
+                amountText = String.format(java.util.Locale.US, "%.2f", old.amount)
+                category = old.category
+                date = LocalDate.parse(old.date)
+                note = old.note
+                formReady = true
             }
-            name = old.name
-            amountText = String.format(java.util.Locale.US, "%.2f", old.amount)
-            category = old.category
-            date = LocalDate.parse(old.date)
-            note = old.note
+        } else {
+            formReady = true
         }
 
         val title = if (editingId < 0) "Add expense" else "Edit expense"
         setContent {
             SpendLogTheme {
-                FormPage(
-                    title = title,
-                    name = name,
-                    amountText = amountText,
-                    category = category,
-                    dateText = showDate(date.toString()),
-                    note = note,
-                    onName = { name = it },
-                    onAmount = { amountText = keepAmount(it) },
-                    onCategory = { category = it },
-                    onNote = { note = it },
-                    onChangeDate = { showPicker = true },
-                    onClose = { finish() },
-                    onSave = { save() },
-                )
+                if (!formReady) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .statusBarsPadding()
+                            .padding(24.dp),
+                    )
+                } else {
+                    FormPage(
+                        title = title,
+                        name = name,
+                        amountText = amountText,
+                        category = category,
+                        dateText = showDate(date.toString()),
+                        note = note,
+                        onName = { name = it },
+                        onAmount = { amountText = keepAmount(it) },
+                        onCategory = { category = it },
+                        onNote = { note = it },
+                        onChangeDate = { showPicker = true },
+                        onClose = { finish() },
+                        onSave = { save() },
+                    )
+                }
                 if (showPicker) {
                     DateBox(
                         start = date,
@@ -113,6 +158,45 @@ class AddExpenseActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("ready", formReady)
+        outState.putString("name", name)
+        outState.putString("amount", amountText)
+        outState.putString("category", category)
+        outState.putString("date", date.toString())
+        outState.putString("note", note)
+        outState.putBoolean("picker", showPicker)
+    }
+
+    override fun onPause() {
+        // page closed, or the phone rotated. don't leave the listener running
+        stopListening()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        stopListening()
+        super.onDestroy()
+    }
+
+    private fun stopListening() {
+        val lm = locationManager
+        val current = listener
+        listener = null
+        if (lm != null && current != null) {
+            try {
+                lm.removeUpdates(current)
+            } catch (e: Exception) {
+                // already removed
+            }
+        }
+        val pending = giveUp
+        giveUp = null
+        if (pending != null) handler.removeCallbacks(pending)
+        waiting = false
     }
 
     private fun save() {
@@ -128,14 +212,24 @@ class AddExpenseActivity : ComponentActivity() {
         }
 
         if (editingId >= 0) {
-            val old = db.getOne(editingId)
-            val oldLat = old?.lat
-            val oldLng = old?.lng
-            if (oldLat != null && oldLng != null) {
-                write(oldLat, oldLng)
-                return
+            lifecycleScope.launch {
+                val old = withContext(Dispatchers.IO) { db.getOne(editingId) }
+                if (isDestroyed) return@launch
+                val oldLat = old?.lat
+                val oldLng = old?.lng
+                if (oldLat != null && oldLng != null) {
+                    write(oldLat, oldLng)
+                } else {
+                    askOrRead()
+                }
             }
+            return
         }
+        askOrRead()
+    }
+
+    private fun askOrRead() {
+        if (isDestroyed || isFinishing) return
         if (!hasLocationPermission()) {
             askLocation.launch(Manifest.permission.ACCESS_FINE_LOCATION)
             return
@@ -153,7 +247,9 @@ class AddExpenseActivity : ComponentActivity() {
 
     @SuppressLint("MissingPermission")
     private fun readThenSave() {
+        if (isDestroyed || isFinishing) return
         val lm = getSystemService(LOCATION_SERVICE) as LocationManager
+        locationManager = lm
         val last = newestFix(lm)
         if (last != null) {
             write(last.latitude, last.longitude)
@@ -162,39 +258,47 @@ class AddExpenseActivity : ComponentActivity() {
         val gpsOn = lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
         val netOn = lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
         if (!gpsOn && !netOn) {
-            Toast.makeText(this, "Turn location on", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Turn location on. Nothing was saved.", Toast.LENGTH_LONG).show()
             return
         }
         if (waiting) return
         waiting = true
         Toast.makeText(this, "Reading location...", Toast.LENGTH_SHORT).show()
-        val listener = object : LocationListener {
+        val watch = object : LocationListener {
             override fun onLocationChanged(loc: Location) {
-                if (!waiting) return
-                waiting = false
-                lm.removeUpdates(this)
-                write(loc.latitude, loc.longitude)
+                if (!waiting || isDestroyed) return
+                takeFix(loc.latitude, loc.longitude)
             }
         }
+        listener = watch
         try {
-            if (gpsOn) lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0L, 0f, listener)
-            if (netOn) lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 0L, 0f, listener)
+            if (gpsOn) lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0L, 0f, watch)
+            if (netOn) lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 0L, 0f, watch)
         } catch (e: SecurityException) {
-            waiting = false
-            Toast.makeText(this, "Location is needed", Toast.LENGTH_SHORT).show()
+            stopListening()
+            Toast.makeText(this, "Location was refused, so this row was not saved.", Toast.LENGTH_LONG).show()
             return
         }
-        Handler(Looper.getMainLooper()).postDelayed({
-            if (!waiting) return@postDelayed
-            lm.removeUpdates(listener)
-            waiting = false
+        val pending = Runnable {
+            if (!waiting || isDestroyed) return@Runnable
             val again = newestFix(lm)
             if (again != null) {
-                write(again.latitude, again.longitude)
+                takeFix(again.latitude, again.longitude)
             } else {
-                Toast.makeText(this, "No location yet", Toast.LENGTH_SHORT).show()
+                stopListening()
+                if (!isDestroyed) {
+                    Toast.makeText(this, "No location yet. Nothing was saved. Press Save again.", Toast.LENGTH_LONG).show()
+                }
             }
-        }, 8000)
+        }
+        giveUp = pending
+        handler.postDelayed(pending, 8000)
+    }
+
+    private fun takeFix(lat: Double, lng: Double) {
+        stopListening()
+        if (isDestroyed || isFinishing) return
+        write(lat, lng)
     }
 
     @SuppressLint("MissingPermission")
@@ -215,9 +319,11 @@ class AddExpenseActivity : ComponentActivity() {
     }
 
     private fun write(lat: Double, lng: Double) {
+        if (saved || isDestroyed || isFinishing) return
         val cleanName = name.trim()
         val amount = amountText.toDoubleOrNull()
         if (amount == null) return
+        saved = true
         val day = date.toString()
         val text = note.trim()
         if (editingId < 0) {
@@ -274,6 +380,9 @@ private fun FormPage(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .statusBarsPadding()
+            .imePadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
     ) {
@@ -300,14 +409,13 @@ private fun FormPage(
 
         Text(text = "Category", modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
         Row(modifier = Modifier.fillMaxWidth()) {
-            TextButton(onClick = { onCategory("food") }) { Text("Food") }
-            TextButton(onClick = { onCategory("transport") }) { Text("Transport") }
+            CatButton("Food", "food", category, onCategory, Modifier.weight(1f))
+            CatButton("Transport", "transport", category, onCategory, Modifier.weight(1f).padding(start = 8.dp))
         }
-        Row(modifier = Modifier.fillMaxWidth()) {
-            TextButton(onClick = { onCategory("shopping") }) { Text("Shopping") }
-            TextButton(onClick = { onCategory("other") }) { Text("Other") }
+        Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            CatButton("Shopping", "shopping", category, onCategory, Modifier.weight(1f))
+            CatButton("Other", "other", category, onCategory, Modifier.weight(1f).padding(start = 8.dp))
         }
-        Text(text = "picked: " + categoryName(category))
 
         OutlinedTextField(
             value = dateText,
@@ -337,10 +445,37 @@ private fun FormPage(
             onClick = onSave,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 12.dp),
+                .padding(top = 12.dp, bottom = 24.dp),
         ) {
             Text("Save")
         }
+    }
+}
+
+// filled when this is the one I'm saving, outline when it isn't
+@Composable
+private fun CatButton(
+    label: String,
+    value: String,
+    picked: String,
+    onPick: (String) -> Unit,
+    modifier: Modifier,
+) {
+    val on = value == picked
+    if (on) {
+        Button(
+            onClick = { onPick(value) },
+            modifier = modifier,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFF1F4D3A),
+                contentColor = Color.White,
+            ),
+        ) { Text(label) }
+    } else {
+        OutlinedButton(
+            onClick = { onPick(value) },
+            modifier = modifier,
+        ) { Text(label) }
     }
 }
 

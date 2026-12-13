@@ -1,6 +1,7 @@
 // Haorong Song  3184339
 // sqlite, one table
-// latitude and longitude added for milestone 2
+// one helper for the whole process
+// the id is a ? argument, not glued onto the sql
 
 package com.haorong.spendlog
 
@@ -10,9 +11,23 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class ExpenseDb(context: Context) {
+class ExpenseDb private constructor(context: Context) {
 
-    private val helper = Helper(context)
+    private val helper = Helper(context.applicationContext)
+
+    companion object {
+        private var shared: ExpenseDb? = null
+
+        fun open(context: Context): ExpenseDb {
+            synchronized(this) {
+                val already = shared
+                if (already != null) return already
+                val created = ExpenseDb(context.applicationContext)
+                shared = created
+                return created
+            }
+        }
+    }
 
     fun getAll(): ArrayList<Expense> {
         val list = ArrayList<Expense>()
@@ -31,8 +46,8 @@ class ExpenseDb(context: Context) {
     fun getOne(id: Long): Expense? {
         val db = helper.readableDatabase
         val c = db.rawQuery(
-            "SELECT id, name, amount, category, date, note, latitude, longitude FROM expenses WHERE id = " + id,
-            null,
+            "SELECT id, name, amount, category, date, note, latitude, longitude FROM expenses WHERE id = ?",
+            arrayOf(id.toString()),
         )
         if (!c.moveToFirst()) {
             c.close()
@@ -83,12 +98,12 @@ class ExpenseDb(context: Context) {
         cv.put("note", note)
         cv.put("latitude", lat)
         cv.put("longitude", lng)
-        db.update("expenses", cv, "id = " + id, null)
+        db.update("expenses", cv, "id = ?", arrayOf(id.toString()))
     }
 
     fun delete(id: Long) {
         val db = helper.writableDatabase
-        db.delete("expenses", "id = " + id, null)
+        db.delete("expenses", "id = ?", arrayOf(id.toString()))
     }
 
     private fun readRow(c: Cursor): Expense {

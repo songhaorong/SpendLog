@@ -1,6 +1,7 @@
 // Haorong Song  3184339
 // one expense
 // edit is explicit, open in maps is implicit
+// the page scrolls, so a long note doesn't sit on top of the buttons
 
 package com.haorong.spendlog
 
@@ -11,13 +12,20 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,6 +37,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class ExpenseDetailActivity : ComponentActivity() {
 
@@ -36,10 +49,13 @@ class ExpenseDetailActivity : ComponentActivity() {
     private var expenseId: Long = -1
     private var row by mutableStateOf<Expense?>(null)
     private var ask by mutableStateOf(false)
+    private var loading by mutableStateOf(true)
+    private var loadJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        db = ExpenseDb(this)
+        enableEdgeToEdge()
+        db = ExpenseDb.open(this)
         expenseId = intent.getLongExtra("expense_id", -1)
         if (expenseId < 0) {
             finish()
@@ -48,7 +64,15 @@ class ExpenseDetailActivity : ComponentActivity() {
         setContent {
             SpendLogTheme {
                 val item = row
-                if (item != null) {
+                if (item == null) {
+                    if (loading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .statusBarsPadding()
+                                .padding(24.dp),
+                        )
+                    }
+                } else {
                     DetailPage(
                         item = item,
                         onClose = { finish() },
@@ -83,12 +107,18 @@ class ExpenseDetailActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        val found = db.getOne(expenseId)
-        if (found == null) {
-            finish()
-            return
+        if (isFinishing || expenseId < 0) return
+        if (row == null) loading = true
+        loadJob?.cancel()
+        loadJob = lifecycleScope.launch {
+            val found = withContext(Dispatchers.IO) { db.getOne(expenseId) }
+            if (found == null) {
+                finish()
+                return@launch
+            }
+            row = found
+            loading = false
         }
-        row = found
     }
 
     private fun openMaps(item: Expense) {
@@ -118,7 +148,14 @@ private fun DetailPage(
     onDelete: () -> Unit,
     onMaps: () -> Unit,
 ) {
-    Column(modifier = Modifier.padding(16.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(16.dp),
+    ) {
         TextButton(onClick = onClose) { Text("Close") }
         Text(text = item.name, fontSize = 28.sp)
         Text(text = euro(item.amount), fontSize = 36.sp, modifier = Modifier.padding(bottom = 12.dp))
@@ -160,7 +197,7 @@ private fun DetailPage(
             onClick = onMaps,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 8.dp),
+                .padding(top = 8.dp, bottom = 24.dp),
         ) {
             Text("Open in Maps")
         }
